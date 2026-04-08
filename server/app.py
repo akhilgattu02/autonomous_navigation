@@ -29,6 +29,7 @@ Usage:
 """
 
 
+import uvicorn
 from openenv.core.env_server.http_server import create_app
 from models import AutonomousNavigationAction, AutonomousNavigationObservation
 from server.autonomous_navigation_environment import AutonomousNavigationEnvironment
@@ -46,23 +47,17 @@ app = create_app(
 
 def main(host: str = "0.0.0.0", port: int = 8000):
     """
-    Entry point for direct execution via uv run or python -m.
+    Main entry point for running the Autonomous Navigation OpenEnv server.
 
-    This function enables running the server without Docker:
+    Args:
+        host (str): Host address to bind to (default: "0.0.0.0").
+        port (int): Port number to listen on (default: 8000).
+
+    This function can be called directly for multi-mode deployment, or via:
         uv run --project . server
         uv run --project . server --port 8001
         python -m autonomous_navigation.server.app
-
-    Args:
-        host: Host address to bind to (default: "0.0.0.0")
-        port: Port number to listen on (default: 8000)
-
-    For production deployments, consider using uvicorn directly with
-    multiple workers:
-        uvicorn autonomous_navigation.server.app:app --workers 4
     """
-    import uvicorn
-
     uvicorn.run(app, host=host, port=port)
 
 
