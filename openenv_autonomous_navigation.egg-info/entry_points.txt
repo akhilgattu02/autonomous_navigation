@@ -1,0 +1,2 @@
+[console_scripts]
+server = autonomous_navigation.server.app:main
