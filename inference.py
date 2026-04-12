@@ -2,12 +2,8 @@ import os
 import textwrap
 from typing import List, Optional
 
-# Optional for local testing (ignored safely on platform)
-try:
-    from dotenv import load_dotenv
-    load_dotenv()
-except Exception:
-    pass
+from dotenv import load_dotenv
+load_dotenv()
 
 from openai import OpenAI
 
@@ -19,8 +15,8 @@ from models import AutonomousNavigationAction
 # ENV VARIABLES (STRICT)
 # =========================
 API_KEY = os.getenv("API_KEY")
-API_BASE_URL = os.getenv("API_BASE_URL")
-MODEL_NAME = os.getenv("MODEL_NAME")
+API_BASE_URL = os.getenv("API_BASE_URL", "https://api.openai.com/v1")
+MODEL_NAME = os.getenv("MODEL_NAME", "gpt-4o-mini")
 
 TASK_NAME = os.getenv("MY_ENV_V4_TASK", "navigation")
 BENCHMARK = os.getenv("MY_ENV_V4_BENCHMARK", "autonomous_navigation")
@@ -37,14 +33,12 @@ MAX_TOTAL_REWARD = MAX_STEPS * _MAX_REWARD_PER_STEP
 # =========================
 # HARD FAIL IF MISCONFIGURED
 # =========================
-if not API_KEY or not API_BASE_URL or not MODEL_NAME:
-    raise ValueError(
-        "Missing required env vars: HF_TOKEN/API_KEY, API_BASE_URL, MODEL_NAME"
-    )
+if not API_KEY:
+    raise ValueError("Missing required env var: API_KEY")
 
 
 # =========================
-# INIT CLIENT (MANDATORY)
+# INIT CLIENT
 # =========================
 client = OpenAI(
     base_url=API_BASE_URL,
@@ -81,15 +75,15 @@ def log_step(step: int, action: str, reward: float, done: bool, error: Optional[
     error_val = error if error else "null"
     done_val = str(done).lower()
     print(
-        f"[STEP] step={step} action={action} reward={reward:.2f} done={done_val} error={error_val}",
+        f"[STEP] step={step} action={action} reward={reward:.4f} done={done_val} error={error_val}",
         flush=True,
     )
 
 
 def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
-    rewards_str = ",".join(f"{r:.2f}" for r in rewards)
+    rewards_str = ",".join(f"{r:.4f}" for r in rewards)
     print(
-        f"[END] success={str(success).lower()} steps={steps} score={score:.3f} rewards={rewards_str}",
+        f"[END] success={str(success).lower()} steps={steps} score={score:.6f} rewards={rewards_str}",
         flush=True,
     )
 
@@ -109,7 +103,7 @@ Choose best move.
 
 
 # =========================
-# LLM ACTION (MANDATORY CALL)
+# LLM ACTION
 # =========================
 def get_action(step, position, goal, last_reward):
     try:
@@ -131,9 +125,25 @@ def get_action(step, position, goal, last_reward):
         return action
 
     except Exception as e:
-        # Still return a valid move, but log error
         print(f"[DEBUG] LLM error: {e}", flush=True)
         return "up"
+
+
+# =========================
+# SCORE NORMALIZATION (CRITICAL FIX)
+# =========================
+def normalize_score(raw_score: float) -> float:
+    """
+    Ensures score is STRICTLY between (0,1)
+    """
+    EPS = 1e-6
+
+    if raw_score <= 0.0:
+        return EPS
+    if raw_score >= 1.0:
+        return 1.0 - EPS
+
+    return raw_score
 
 
 # =========================
@@ -161,13 +171,12 @@ def main():
             if done:
                 break
 
-            # ALWAYS goes through LLM (no bypass possible)
             action = get_action(step, position, goal, last_reward)
 
             obs = env.step(AutonomousNavigationAction(direction=action))
 
-            reward = obs.reward or 0.0
-            done = obs.done
+            reward = float(obs.reward or 0.0)
+            done = bool(obs.done)
             error = None
 
             rewards.append(reward)
@@ -180,9 +189,20 @@ def main():
             if done:
                 break
 
-        score = sum(rewards) / MAX_TOTAL_REWARD if MAX_TOTAL_REWARD > 0 else 0.0
-        score = min(max(score, 0.0), 1.0)
+        # --- SCORING ---
+        raw_score = (
+            sum(rewards) / MAX_TOTAL_REWARD
+            if MAX_TOTAL_REWARD > 0
+            else 0.0
+        )
+
+        score = normalize_score(raw_score)
         success = score >= SUCCESS_SCORE_THRESHOLD
+
+    except Exception as e:
+        print(f"[FATAL] {e}", flush=True)
+        score = 1e-6  # still valid
+        success = False
 
     finally:
         log_end(success, steps_taken, score, rewards)
