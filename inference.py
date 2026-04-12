@@ -29,6 +29,8 @@ SUCCESS_SCORE_THRESHOLD = 0.1
 _MAX_REWARD_PER_STEP = MAX_TOKENS * 0.1
 MAX_TOTAL_REWARD = MAX_STEPS * _MAX_REWARD_PER_STEP
 
+EPS = 1e-6
+
 
 # =========================
 # VALIDATION
@@ -75,13 +77,13 @@ def log_step(step: int, action: str, reward: float, done: bool, error: Optional[
     error_val = error if error else "null"
     done_val = str(done).lower()
     print(
-        f"[STEP] step={step} action={action} reward={reward:.4f} done={done_val} error={error_val}",
+        f"[STEP] step={step} action={action} reward={reward:.6f} done={done_val} error={error_val}",
         flush=True,
     )
 
 
 def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
-    rewards_str = ",".join(f"{r:.4f}" for r in rewards)
+    rewards_str = ",".join(f"{r:.6f}" for r in rewards)
     print(
         f"[END] success={str(success).lower()} steps={steps} score={score:.6f} rewards={rewards_str}",
         flush=True,
@@ -133,14 +135,7 @@ def get_action(step, position, goal, last_reward):
 # SCORE NORMALIZATION
 # =========================
 def normalize_score(raw_score: float) -> float:
-    EPS = 1e-6
-
-    if raw_score <= 0.0:
-        return EPS
-    if raw_score >= 1.0:
-        return 1.0 - EPS
-
-    return raw_score
+    return min(max(raw_score, EPS), 1.0 - EPS)
 
 
 # =========================
@@ -152,9 +147,8 @@ def run_task(task_id: int):
     rewards: List[float] = []
     steps_taken = 0
     success = False
-    score = 0.0
+    score = EPS
 
-    # IMPORTANT: unique task name per run
     task_name = f"{TASK_NAME}_{task_id}"
 
     log_start(task=task_name, env=BENCHMARK, model=MODEL_NAME)
@@ -164,7 +158,7 @@ def run_task(task_id: int):
 
         position = obs.position
         goal = obs.goal_position
-        last_reward = 0.0
+        last_reward = EPS
         done = obs.done
 
         for step in range(1, MAX_STEPS + 1):
@@ -175,7 +169,10 @@ def run_task(task_id: int):
 
             obs = env.step(AutonomousNavigationAction(direction=action))
 
-            reward = float(obs.reward or 0.0)
+            # ===== FIX 1: CLAMP REWARD =====
+            raw_reward = float(obs.reward or 0.0)
+            reward = min(max(raw_reward, EPS), 1.0 - EPS)
+
             done = bool(obs.done)
             error = None
 
@@ -189,18 +186,24 @@ def run_task(task_id: int):
             if done:
                 break
 
+        # ===== FIX 2: SAFE RAW SCORE =====
         raw_score = (
             sum(rewards) / MAX_TOTAL_REWARD
             if MAX_TOTAL_REWARD > 0
-            else 0.0
+            else EPS
         )
 
+        # ===== FIX 3: SMOOTH INTO (0,1) =====
+        raw_score = (raw_score * (1 - 2 * EPS)) + EPS
+
+        # ===== FIX 4: FINAL CLAMP =====
         score = normalize_score(raw_score)
+
         success = score >= SUCCESS_SCORE_THRESHOLD
 
     except Exception as e:
         print(f"[FATAL] {e}", flush=True)
-        score = 1e-6
+        score = EPS
         success = False
 
     finally:
@@ -211,7 +214,7 @@ def run_task(task_id: int):
 # MAIN → RUN 3 TASKS
 # =========================
 def main():
-    for i in range(3):  # ✅ REQUIRED: at least 3 tasks
+    for i in range(3):
         run_task(i + 1)
 
 
