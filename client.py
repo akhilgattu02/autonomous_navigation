@@ -73,13 +73,13 @@ class AutonomousNavigationEnv(
             position=tuple(obs_data.get("position", (0, 0))),
             goal_position=tuple(obs_data.get("goal_position", (4, 4))),
             done=obs_data.get("done", payload.get("done", False)),
-            reward=obs_data.get("reward", payload.get("reward", 0.0)),
+            reward=obs_data.get("reward", payload.get("reward", 0.1)),
             metadata=obs_data.get("metadata", {}),
         )
 
         return StepResult(
             observation=observation,
-            reward=obs_data.get("reward", payload.get("reward", 0.0)),
+            reward=obs_data.get("reward", payload.get("reward", 0.1)),
             done=obs_data.get("done", payload.get("done", False)),
         )
 

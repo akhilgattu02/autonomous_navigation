@@ -26,5 +26,5 @@ class AutonomousNavigationObservation(Observation):
     position: tuple = Field(default=(0, 0), description="Agent's (x, y) position on the grid")
     goal_position: tuple = Field(default=(4, 4), description="Goal (x, y) position on the grid")
     done: bool = Field(default=False, description="Whether the episode is done (goal reached)")
-    reward: float = Field(default=0.0, description="Reward for the last action")
+    reward: float = Field(default=0.1, description="Reward for the last action")
     metadata: dict = Field(default_factory=dict, description="Additional info")

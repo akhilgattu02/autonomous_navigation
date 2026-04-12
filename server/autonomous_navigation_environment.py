@@ -56,7 +56,7 @@ class AutonomousNavigationEnvironment(Environment):
             position=self.agent_position,
             goal_position=self.goal_position,
             done=False,
-            reward=0.0,
+            reward=0.1,
             metadata={"reset_count": self._reset_count, "obstacles": list(self.obstacles)},
         )
 
@@ -102,7 +102,7 @@ class AutonomousNavigationEnvironment(Environment):
         elif hit_obstacle:
             reward = -2.0  # Penalty for hitting obstacle
         else:
-            reward = float(prev_dist - new_dist)
+            reward = float(prev_dist - new_dist) + 0.1  # Reward for getting closer, small step penalty
 
         return AutonomousNavigationObservation(
             position=self.agent_position,
