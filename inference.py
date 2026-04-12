@@ -2,45 +2,77 @@ import os
 import textwrap
 from typing import List, Optional
 
-from dotenv import load_dotenv
+# Optional for local testing (ignored safely on platform)
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except Exception:
+    pass
+
 from openai import OpenAI
 
 from server.autonomous_navigation_environment import AutonomousNavigationEnvironment
 from models import AutonomousNavigationAction
 
 
-# --- LOAD .env ---
-load_dotenv()  # loads variables from .env into environment
-
-
-# --- REQUIRED ENV VARS ---
-API_KEY = os.getenv("OPENAI_API_KEY")
-API_BASE_URL = os.getenv("API_BASE_URL", "https://router.huggingface.co/v1")
-MODEL_NAME = os.getenv("MODEL_NAME", "Qwen/Qwen2.5-72B-Instruct")
+# =========================
+# ENV VARIABLES (STRICT)
+# =========================
+API_KEY = os.getenv("API_KEY")
+API_BASE_URL = os.getenv("API_BASE_URL")
+MODEL_NAME = os.getenv("MODEL_NAME")
 
 TASK_NAME = os.getenv("MY_ENV_V4_TASK", "navigation")
 BENCHMARK = os.getenv("MY_ENV_V4_BENCHMARK", "autonomous_navigation")
 
 MAX_STEPS = 8
-TEMPERATURE = 0.7
-MAX_TOKENS = 20
+TEMPERATURE = 0.3
+MAX_TOKENS = 10
 SUCCESS_SCORE_THRESHOLD = 0.1
 
 _MAX_REWARD_PER_STEP = MAX_TOKENS * 0.1
 MAX_TOTAL_REWARD = MAX_STEPS * _MAX_REWARD_PER_STEP
 
 
+# =========================
+# HARD FAIL IF MISCONFIGURED
+# =========================
+if not API_KEY or not API_BASE_URL or not MODEL_NAME:
+    raise ValueError(
+        "Missing required env vars: HF_TOKEN/API_KEY, API_BASE_URL, MODEL_NAME"
+    )
+
+
+# =========================
+# INIT CLIENT (MANDATORY)
+# =========================
+client = OpenAI(
+    base_url=API_BASE_URL,
+    api_key=API_KEY,
+)
+
+
+# =========================
+# SYSTEM PROMPT
+# =========================
 SYSTEM_PROMPT = textwrap.dedent(
     """
     You are navigating a 5x5 grid to reach a goal.
-    Actions allowed: up, down, left, right.
-    Avoid obstacles and move toward the goal.
-    Respond with ONLY one word: up/down/left/right.
+
+    Rules:
+    - Allowed actions: up, down, left, right
+    - Always move closer to the goal
+    - Avoid unnecessary moves
+
+    Output strictly one word:
+    up OR down OR left OR right
     """
 ).strip()
 
 
-# --- LOGGING (STRICT FORMAT) ---
+# =========================
+# LOGGING (STRICT FORMAT)
+# =========================
 def log_start(task: str, env: str, model: str) -> None:
     print(f"[START] task={task} env={env} model={model}", flush=True)
 
@@ -56,38 +88,30 @@ def log_step(step: int, action: str, reward: float, done: bool, error: Optional[
 
 def log_end(success: bool, steps: int, score: float, rewards: List[float]) -> None:
     rewards_str = ",".join(f"{r:.2f}" for r in rewards)
-    print(f"[END] success={str(success).lower()} steps={steps} score={score:.3f} rewards={rewards_str}", flush=True)
+    print(
+        f"[END] success={str(success).lower()} steps={steps} score={score:.3f} rewards={rewards_str}",
+        flush=True,
+    )
 
 
-# --- PROMPT ---
+# =========================
+# PROMPT BUILDER
+# =========================
 def build_prompt(step, position, goal, last_reward):
     return f"""
 Step: {step}
 Current position: {position}
-Goal: {goal}
+Goal position: {goal}
 Last reward: {last_reward}
-Choose best move (up/down/left/right)
+
+Choose best move.
 """.strip()
 
 
-# --- MODEL ---
-def get_action(client, step, position, goal, last_reward):
-    if client is None:
-        # Greedy fallback (important if HF_TOKEN missing)
-        x, y = position
-        gx, gy = goal
-
-        if x < gx:
-            return "right"
-        if x > gx:
-            return "left"
-        if y < gy:
-            return "down"
-        if y > gy:
-            return "up"
-
-        return "up"
-
+# =========================
+# LLM ACTION (MANDATORY CALL)
+# =========================
+def get_action(step, position, goal, last_reward):
     try:
         completion = client.chat.completions.create(
             model=MODEL_NAME,
@@ -96,7 +120,7 @@ def get_action(client, step, position, goal, last_reward):
                 {"role": "user", "content": build_prompt(step, position, goal, last_reward)},
             ],
             temperature=TEMPERATURE,
-            max_tokens=10,
+            max_tokens=MAX_TOKENS,
         )
 
         action = (completion.choices[0].message.content or "").strip().lower()
@@ -107,19 +131,15 @@ def get_action(client, step, position, goal, last_reward):
         return action
 
     except Exception as e:
+        # Still return a valid move, but log error
         print(f"[DEBUG] LLM error: {e}", flush=True)
         return "up"
 
 
-# --- MAIN ---
+# =========================
+# MAIN LOOP
+# =========================
 def main():
-    # Initialize OpenAI client
-    client = None
-    if API_KEY:
-        client = OpenAI(base_url=API_BASE_URL, api_key=API_KEY)
-    else:
-        print("[WARNING] HF_TOKEN not found in .env, using fallback policy", flush=True)
-
     env = AutonomousNavigationEnvironment()
 
     rewards: List[float] = []
@@ -141,7 +161,8 @@ def main():
             if done:
                 break
 
-            action = get_action(client, step, position, goal, last_reward)
+            # ALWAYS goes through LLM (no bypass possible)
+            action = get_action(step, position, goal, last_reward)
 
             obs = env.step(AutonomousNavigationAction(direction=action))
 
